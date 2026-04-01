@@ -5,7 +5,6 @@ package lunch
 import (
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 )
 
 // DefaultURL is the default URL for Järvenpään yhteiskoulu lunch menu
-const DefaultURL = "https://ruoka.palmia.fi/fi/ravintola/ravintola/jarvenpaan-yhteiskoulu/"
+const DefaultURL = "https://www.palmia.fi/ravintola/jarvenpaan-yhteiskoulu/"
 
 // Meal represents a single meal option
 type Meal struct {
@@ -107,36 +106,45 @@ func parseMenu(doc *goquery.Document) (*Menu, error) {
 		Weeks:     []Week{},
 	}
 
-	// Find all week containers - they use .week-wrapper with data-week attribute
-	// Only parse Finnish (FI) language versions
-	doc.Find(".week-wrapper[data-language='FI']").Each(func(i int, weekSel *goquery.Selection) {
-		week := Week{
-			Days: []Day{},
-		}
+	menuContent := doc.Find(".menu-content")
+	if menuContent.Length() == 0 {
+		return menu, nil
+	}
 
-		// Get week number from data-week attribute
-		if weekNum, exists := weekSel.Attr("data-week"); exists {
-			fmt.Sscanf(weekNum, "%d", &week.WeekNumber)
-		}
+	// Get week numbers from tab buttons ("Viikko 14" → 14)
+	thisWeekNum, nextWeekNum := 0, 0
+	menuContent.Find("button.aromi-this-week-button").Each(func(_ int, s *goquery.Selection) {
+		fmt.Sscanf(strings.TrimPrefix(strings.TrimSpace(s.Text()), "Viikko "), "%d", &thisWeekNum)
+	})
+	menuContent.Find("button.aromi-next-week-button").Each(func(_ int, s *goquery.Selection) {
+		fmt.Sscanf(strings.TrimPrefix(strings.TrimSpace(s.Text()), "Viikko "), "%d", &nextWeekNum)
+	})
 
-		// Parse each day within the week
-		weekSel.Find(".menu-list-day").Each(func(j int, daySel *goquery.Selection) {
+	parseWeekSection := func(weekSel *goquery.Selection, weekNum int) {
+		week := Week{Days: []Day{}}
+		weekSel.Find(".aromi-menu-day").Each(func(_ int, daySel *goquery.Selection) {
 			day := parseDayFromHTML(daySel)
 			if !day.Date.IsZero() {
-				// Set week info from first valid day if not already set
-				if week.WeekNumber == 0 || week.Year == 0 {
-					week.Year, week.WeekNumber = day.Date.ISOWeek()
+				if week.Year == 0 {
+					week.Year, _ = day.Date.ISOWeek()
 				}
 				week.Days = append(week.Days, day)
 			}
 		})
-
 		if len(week.Days) > 0 {
-			if week.Year == 0 && len(week.Days) > 0 {
-				week.Year, _ = week.Days[0].Date.ISOWeek()
+			week.WeekNumber = weekNum
+			if weekNum == 0 {
+				_, week.WeekNumber = week.Days[0].Date.ISOWeek()
 			}
 			menu.Weeks = append(menu.Weeks, week)
 		}
+	}
+
+	menuContent.Find(".aromi-this-week.aromi-menu-language-fi").Each(func(_ int, s *goquery.Selection) {
+		parseWeekSection(s, thisWeekNum)
+	})
+	menuContent.Find(".aromi-next-week.aromi-menu-language-fi").Each(func(_ int, s *goquery.Selection) {
+		parseWeekSection(s, nextWeekNum)
 	})
 
 	return menu, nil
@@ -145,23 +153,18 @@ func parseMenu(doc *goquery.Document) (*Menu, error) {
 func parseDayFromHTML(daySel *goquery.Selection) Day {
 	day := Day{}
 
-	// Get date from data-date attribute (format: 2025-12-01)
-	if dateStr, exists := daySel.Attr("data-date"); exists {
-		if t, err := time.Parse("2006-01-02", dateStr); err == nil {
+	// Day name format: "Maanantai 1.12.2025"
+	dayNameText := strings.TrimSpace(daySel.Find("h2.aromi-menu-day-name").Text())
+	if parts := strings.SplitN(dayNameText, " ", 2); len(parts) == 2 {
+		day.Weekday = parts[0]
+		if t, err := time.Parse("2.1.2006", parts[1]); err == nil {
 			day.Date = t
 		}
 	}
 
-	// Get weekday from h3 header text
-	dateText := daySel.Find("h3").Text()
-	_, day.Weekday = parseDate(dateText)
-
-	// Parse each meal item
-	daySel.Find("li[data-meal]").Each(func(i int, mealSel *goquery.Selection) {
-		mealType := strings.TrimSpace(mealSel.Find(".meal-of-day").Text())
-
+	daySel.Find(".aromi-menu-day-meal").Each(func(_ int, mealSel *goquery.Selection) {
+		mealType := strings.TrimSpace(mealSel.Find(".aromi-menu-meal-category").Text())
 		meal := parseMealFromHTML(mealSel)
-
 		if strings.EqualFold(mealType, "Lounas") {
 			day.Lunch = meal
 		} else if strings.EqualFold(mealType, "Kasvislounas") {
@@ -178,107 +181,28 @@ func parseMealFromHTML(mealSel *goquery.Selection) Meal {
 		Components: []string{},
 	}
 
-	// Get the meal name element
-	mealNameSel := mealSel.Find(".meal-name")
+	// First strong is the meal name; spans are side components
+	if nameEl := mealSel.Find("strong.aromi-menu-day-meal-name").First(); nameEl.Length() > 0 {
+		meal.Name = strings.TrimSpace(nameEl.Text())
+	}
 
-	// Collect allergen codes from strong tags
+	mealSel.Find("span.aromi-menu-day-meal-name").Each(func(_ int, s *goquery.Selection) {
+		if comp := strings.TrimSpace(s.Text()); comp != "" {
+			meal.Components = append(meal.Components, comp)
+		}
+	})
+
+	// Collect allergen codes, deduplicated
 	seen := make(map[string]bool)
-	validCodes := map[string]bool{"L": true, "G": true, "K": true, "S": true, "M": true, "VEG": true, "VL": true}
-
-	mealNameSel.Find("strong").Each(func(i int, s *goquery.Selection) {
+	mealSel.Find("strong.diet-character").Each(func(_ int, s *goquery.Selection) {
 		code := strings.TrimSpace(s.Text())
-		code = strings.TrimSuffix(code, ",")
-		if validCodes[code] && !seen[code] {
+		if code != "" && !seen[code] {
 			meal.Allergens = append(meal.Allergens, code)
 			seen[code] = true
 		}
 	})
 
-	// Get HTML and extract text, preserving newlines
-	html, _ := mealNameSel.Html()
-
-	// Remove strong tags and their content (allergens)
-	strongRe := regexp.MustCompile(`<strong[^>]*>.*?</strong>`)
-	html = strongRe.ReplaceAllString(html, "")
-
-	// Remove img tags
-	imgRe := regexp.MustCompile(`<img[^>]*>`)
-	html = imgRe.ReplaceAllString(html, "")
-
-	// Split by newlines or <br> tags
-	html = strings.ReplaceAll(html, "<br>", "\n")
-	html = strings.ReplaceAll(html, "<br/>", "\n")
-	html = strings.ReplaceAll(html, "<br />", "\n")
-
-	// Clean up HTML entities and tags
-	html = regexp.MustCompile(`<[^>]*>`).ReplaceAllString(html, "")
-	html = strings.ReplaceAll(html, "&nbsp;", " ")
-
-	// Split into lines and process each
-	lines := strings.Split(html, "\n")
-	for _, line := range lines {
-		// Clean up the line - remove extra commas and whitespace
-		line = regexp.MustCompile(`\s*,\s*,+\s*`).ReplaceAllString(line, "")
-		line = regexp.MustCompile(`\s*,\s*$`).ReplaceAllString(line, "")
-		line = regexp.MustCompile(`^\s*,\s*`).ReplaceAllString(line, "")
-		line = strings.TrimSpace(line)
-
-		if line == "" {
-			continue
-		}
-
-		if meal.Name == "" {
-			meal.Name = line
-		} else {
-			meal.Components = append(meal.Components, line)
-		}
-	}
-
 	return meal
-}
-
-func parseDate(text string) (time.Time, string) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return time.Time{}, ""
-	}
-
-	// Finnish weekday abbreviations
-	weekdays := map[string]string{
-		"ma": "Maanantai",
-		"ti": "Tiistai",
-		"ke": "Keskiviikko",
-		"to": "Torstai",
-		"pe": "Perjantai",
-		"la": "Lauantai",
-		"su": "Sunnuntai",
-	}
-
-	// Pattern: "ma 1.12.2025" or "ma 1.12."
-	re := regexp.MustCompile(`(?i)(ma|ti|ke|to|pe|la|su)\s+(\d{1,2})\.(\d{1,2})\.(\d{4})?`)
-	matches := re.FindStringSubmatch(text)
-
-	if len(matches) >= 4 {
-		weekdayAbbr := strings.ToLower(matches[1])
-		day := matches[2]
-		month := matches[3]
-		year := time.Now().Year()
-
-		if len(matches) >= 5 && matches[4] != "" {
-			fmt.Sscanf(matches[4], "%d", &year)
-		}
-
-		var dayInt, monthInt int
-		fmt.Sscanf(day, "%d", &dayInt)
-		fmt.Sscanf(month, "%d", &monthInt)
-
-		date := time.Date(year, time.Month(monthInt), dayInt, 0, 0, 0, 0, time.UTC)
-		weekday := weekdays[weekdayAbbr]
-
-		return date, weekday
-	}
-
-	return time.Time{}, ""
 }
 
 // String returns a human-readable representation of a Meal

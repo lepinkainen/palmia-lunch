@@ -1,6 +1,6 @@
 module github.com/lepinkainen/palmia-lunch
 
-go 1.25.4
+go 1.26.1
 
 require github.com/PuerkitoBio/goquery v1.11.0
 

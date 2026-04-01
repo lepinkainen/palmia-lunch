@@ -11,24 +11,50 @@ import (
 const sampleHTML = `<!doctype html>
 <html>
 <body>
-  <div class="week-wrapper" data-language="FI" data-week="49">
-    <div class="menu-list-day" data-date="2025-12-01">
-      <h3>ma 1.12.2025</h3>
-      <ul>
-        <li data-meal="1">
-          <div class="meal-of-day">Lounas</div>
-          <div class="meal-name">Kalat <strong>L</strong><br/>Perunat<br/>Salaatti</div>
-        </li>
-        <li data-meal="2">
-          <div class="meal-of-day">Kasvislounas</div>
-          <div class="meal-name">Kasvispata <strong>VEG</strong><br/>Riisi</div>
-        </li>
-      </ul>
+  <div class="menu-content">
+    <div class="aromi-menu-week-tabs">
+      <button class="aromi-this-week-button aromi-menu-week-tab-button active">Viikko 49</button>
+      <button class="aromi-next-week-button aromi-menu-week-tab-button">Viikko 50</button>
     </div>
-  </div>
-  <div class="week-wrapper" data-language="EN" data-week="49">
-    <div class="menu-list-day" data-date="2025-12-01">
-      <h3>mon 1.12.2025</h3>
+    <div class="aromi-this-week aromi-menu-language-fi">
+      <div class="aromi-menu-day">
+        <h2 class="aromi-menu-day-name">Maanantai 1.12.2025</h2>
+        <div class="aromi-menu-day-meals-wrapper">
+          <div class="aromi-menu-day-meal">
+            <div class="aromi-menu-meal-category__wrapper">
+              <span class="aromi-menu-meal-category">Lounas</span>
+            </div>
+            <div class="aromi-menu-day-meal-name-list__wrapper">
+              <strong class="aromi-menu-day-meal-name">Kalat</strong>
+              <strong class="diet-character">L</strong>
+            </div>
+            <div class="aromi-menu-day-meal-name-list__wrapper">
+              <span class="aromi-menu-day-meal-name">Perunat</span>
+            </div>
+            <div class="aromi-menu-day-meal-name-list__wrapper">
+              <span class="aromi-menu-day-meal-name">Salaatti</span>
+            </div>
+          </div>
+          <div class="aromi-menu-day-meal">
+            <div class="aromi-menu-meal-category__wrapper">
+              <span class="aromi-menu-meal-category">Kasvislounas</span>
+            </div>
+            <div class="aromi-menu-day-meal-name-list__wrapper">
+              <strong class="aromi-menu-day-meal-name">Kasvispata</strong>
+              <strong class="diet-character">VEG</strong>
+            </div>
+            <div class="aromi-menu-day-meal-name-list__wrapper">
+              <span class="aromi-menu-day-meal-name">Riisi</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="aromi-next-week aromi-menu-language-fi hidden"></div>
+    <div class="aromi-this-week aromi-menu-language-en hidden">
+      <div class="aromi-menu-day">
+        <h2 class="aromi-menu-day-name">Monday 1.12.2025</h2>
+      </div>
     </div>
   </div>
 </body>
